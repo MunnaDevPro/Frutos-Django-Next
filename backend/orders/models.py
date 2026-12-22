@@ -827,6 +827,9 @@ class OrderItem(models.Model):
     size = models.ForeignKey('products.Size', on_delete=models.SET_NULL, null=True, blank=True)
     quantity = models.PositiveIntegerField(default=1)
     unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    unit_name = models.CharField(max_length=120, blank=True, default='')
+    unit_factor = models.DecimalField(max_digits=10, decimal_places=4, default=1)
+    base_unit_name = models.CharField(max_length=120, blank=True, default='')
     
     class Meta:
         indexes = [

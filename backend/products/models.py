@@ -70,6 +70,20 @@ class Size(models.Model):
 class DisplayUnit(models.Model):
     name = models.CharField(max_length=255, unique=True, help_text="e.g., BANDEJA (TRAY)")
     abbreviation = models.CharField(max_length=50, blank=True, null=True, help_text="e.g., BAN")
+    parent_unit = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='sub_units',
+        help_text="Optional base unit (e.g., link MEDIO CAJA to CAJA so wholesale users can order half boxes)",
+    )
+    factor = models.DecimalField(
+        max_digits=10,
+        decimal_places=4,
+        default=1,
+        help_text="Price & quantity multiplier relative to base unit (e.g., 1 = full, 0.5 = half, 0.25 = quarter, 0.1 = 1/10)",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

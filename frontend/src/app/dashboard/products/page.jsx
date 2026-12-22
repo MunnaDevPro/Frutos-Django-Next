@@ -8,7 +8,7 @@ import { useState, useMemo, useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
   Plus, Eye, Pencil, Trash2, ExternalLink,
-  Image as ImageIcon, SlidersHorizontal, FileText, ArrowRight,
+  Image as ImageIcon, SlidersHorizontal, FileText, ArrowRight, BarChart3,
 } from "lucide-react";
 import Container from "@/app/dashboard/_components/Container";
 import DataTable from "@/app/dashboard/_components/DataTable";
@@ -148,6 +148,12 @@ export default function ProductsPage() {
       description="Manage your product catalog"
       actions={
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href="/dashboard/stock-management"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm transition-colors no-underline"
+          >
+            <BarChart3 size={14} className="text-[#00694C]" /> Stock Management
+          </Link>
           <button
             style={{ cursor: 'pointer' }}
             onClick={() => setDefaultsOpen(true)}

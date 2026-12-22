@@ -763,6 +763,310 @@ class OrderViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(order)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    @action(detail=True, methods=['post'], url_path='edit-items', permission_classes=[permissions.IsAuthenticated])
+    def edit_items(self, request, order_number=None):
+        """
+        Allows the order owner (Customer or WholesaleUser) to edit order items
+        (increase/decrease quantity, remove items, add new products or sub-units)
+        strictly while the order status is still PENDING (before admin sets PROCESSING).
+        """
+        import math
+        from decimal import Decimal, ROUND_HALF_UP
+        from django.db import transaction
+        from products.models import Product, DisplayUnit, Color, Size
+        from stores.models import LeftoverPack
+
+        user = request.user
+        is_wholesale_auth = user.__class__.__name__ == 'WholesaleUser'
+
+        try:
+            order = Order.objects.select_related('user', 'wholesale_user').prefetch_related(
+                'items__product', 'items__leftover_pack'
+            ).get(order_number=order_number)
+        except Order.DoesNotExist:
+            return Response({'detail': 'Order not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        # Strict ownership check
+        if is_wholesale_auth:
+            if order.wholesale_user_id != user.id:
+                return Response({'detail': 'You do not have permission to edit this order.'}, status=status.HTTP_403_FORBIDDEN)
+        else:
+            is_owner = order.user_id == user.id
+            if not is_owner:
+                return Response({'detail': 'You do not have permission to edit this order.'}, status=status.HTTP_403_FORBIDDEN)
+
+        # Strict status lock: only PENDING orders can be edited
+        if str(order.status or '').upper() != Order.OrderStatus.PENDING:
+            return Response(
+                {'detail': 'This order is already being processed and can no longer be edited.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_items = request.data.get('items')
+        if not isinstance(raw_items, list) or len(raw_items) == 0:
+            return Response(
+                {'detail': 'An order must contain at least one item. To remove all items, cancel the order instead.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Determine order pricing/stock tier
+        if order.wholesale_user_id:
+            tier = str(getattr(order.wholesale_user, 'user_type', 'WHOLESALER') or 'WHOLESALER').upper()
+        elif order.user_id:
+            tier = str(getattr(order.user, 'user_type', 'CUSTOMER') or 'CUSTOMER').upper()
+        else:
+            tier = 'CUSTOMER'
+        is_wholesale_tier = tier in ('WHOLESALER', 'RESTAURANT') or bool(order.wholesale_user_id)
+
+        def get_stock_meta(prod):
+            if tier == 'WHOLESALER':
+                return bool(getattr(prod, 'is_unlimited_wholesale_stock', False)), 'wholesale_stock'
+            if tier == 'RESTAURANT':
+                return bool(getattr(prod, 'is_unlimited_restaurant_stock', False)), 'restaurant_stock'
+            return bool(getattr(prod, 'is_unlimited_stock', False)), 'stock'
+
+        def get_tier_base_price(prod):
+            if tier == 'WHOLESALER':
+                ws_disc = prod.wholesale_discount_price
+                ws_price = prod.wholesale_price
+                if ws_disc and ws_disc > Decimal('0.00') and (not ws_price or ws_price == Decimal('0.00') or ws_disc < ws_price):
+                    return ws_disc
+                if ws_price and ws_price > Decimal('0.00'):
+                    return ws_price
+            elif tier == 'RESTAURANT':
+                res_disc = prod.restaurant_discount_price
+                res_price = prod.restaurant_price
+                if res_disc and res_disc > Decimal('0.00') and (not res_price or res_price == Decimal('0.00') or res_disc < res_price):
+                    return res_disc
+                if res_price and res_price > Decimal('0.00'):
+                    return res_price
+            if prod.discount_price and prod.discount_price < prod.price:
+                return prod.discount_price
+            return prod.price
+
+        try:
+            with transaction.atomic():
+                # Re-lock order inside transaction to prevent race condition with admin status change
+                order = Order.objects.select_for_update().get(pk=order.pk)
+                if str(order.status or '').upper() != Order.OrderStatus.PENDING:
+                    return Response(
+                        {'detail': 'This order is already being processed and can no longer be edited.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                existing_items = list(order.items.select_related('product', 'leftover_pack').all())
+                old_subtotal = Decimal(str(order.cart_subtotal or '0.00'))
+                old_promo = Decimal(str(order.promo_discount or '0.00'))
+                old_total = Decimal(str(order.total_amount or '0.00'))
+                # Preserve original delivery fee component if any
+                delivery_fee = max(Decimal('0.00'), old_total - max(Decimal('0.00'), old_subtotal - old_promo))
+
+                # Snapshot existing prices so unchanged lines keep their originally agreed unit price
+                locked_prices = {}
+                for ei in existing_items:
+                    if ei.product_id:
+                        key = (str(ei.product_id), (ei.unit_name or '').strip().lower(), str(Decimal(str(ei.unit_factor or '1')).quantize(Decimal('0.0001'))))
+                        locked_prices[key] = Decimal(str(ei.unit_price))
+
+                # Restore stock for previous items first (locked atomically)
+                product_cache = {}
+                old_product_ids = {ei.product_id for ei in existing_items if ei.product_id}
+                for prod in Product.objects.select_for_update().filter(id__in=old_product_ids):
+                    product_cache[str(prod.id)] = prod
+
+                for ei in existing_items:
+                    if ei.product_id and str(ei.product_id) in product_cache:
+                        prod = product_cache[str(ei.product_id)]
+                        is_unlim, stock_field = get_stock_meta(prod)
+                        if not is_unlim:
+                            cur = getattr(prod, stock_field)
+                            if cur is not None:
+                                factor = Decimal(str(ei.unit_factor or '1'))
+                                restore_qty = ei.quantity if factor == Decimal('1.0000') else max(1, math.ceil(Decimal(ei.quantity) * factor))
+                                setattr(prod, stock_field, cur + restore_qty)
+
+                # Validate & build new item rows
+                prepared_items = []
+                new_subtotal = Decimal('0.00')
+
+                for raw in raw_items:
+                    if not isinstance(raw, dict):
+                        raise serializers.ValidationError("Invalid item format.")
+
+                    try:
+                        qty = int(raw.get('quantity', 0))
+                    except (TypeError, ValueError):
+                        raise serializers.ValidationError("Item quantity must be a valid integer.")
+                    if qty < 1:
+                        raise serializers.ValidationError("Each item quantity must be at least 1.")
+
+                    leftover_pack_id = raw.get('leftover_pack')
+                    product_id = raw.get('product')
+
+                    if leftover_pack_id and not product_id:
+                        pack = LeftoverPack.objects.filter(id=leftover_pack_id).first()
+                        if not pack:
+                            raise serializers.ValidationError(f"Leftover pack '{leftover_pack_id}' not found.")
+                        unit_price = Decimal(str(pack.price))
+                        new_subtotal += unit_price * qty
+                        prepared_items.append({
+                            'product': None,
+                            'leftover_pack': pack,
+                            'quantity': qty,
+                            'unit_price': unit_price,
+                            'unit_name': '',
+                            'unit_factor': Decimal('1.0000'),
+                            'base_unit_name': '',
+                            'color': None,
+                            'size': None,
+                        })
+                        continue
+
+                    if not product_id:
+                        raise serializers.ValidationError("Each item must specify a product.")
+
+                    pid_str = str(product_id)
+                    if pid_str not in product_cache:
+                        prod = Product.objects.select_for_update().filter(id=product_id).first()
+                        if not prod:
+                            raise serializers.ValidationError(f"Product '{product_id}' not found.")
+                        product_cache[pid_str] = prod
+                    prod = product_cache[pid_str]
+
+                    # Resolve wholesale/restaurant sub-unit safely
+                    resolved_unit_name = ''
+                    resolved_unit_factor = Decimal('1.0000')
+                    resolved_base_unit = ''
+                    display_unit_id = raw.get('display_unit')
+                    raw_unit_name = (raw.get('unit_name') or '').strip()
+
+                    if is_wholesale_tier:
+                        resolved_base_unit = (
+                            (prod.restaurant_unit if tier == 'RESTAURANT' else prod.wholesale_unit)
+                            or prod.wholesale_unit
+                            or prod.unit
+                            or ''
+                        ).strip()
+
+                        du = None
+                        if display_unit_id:
+                            du = DisplayUnit.objects.select_related('parent_unit').filter(id=display_unit_id).first()
+                        elif raw_unit_name:
+                            # Fallback match by abbreviation or name for previously ordered items
+                            from django.db.models import Q
+                            du = DisplayUnit.objects.select_related('parent_unit').filter(
+                                Q(abbreviation__iexact=raw_unit_name) | Q(name__iexact=raw_unit_name)
+                            ).first()
+
+                        if du is not None:
+                            du_factor = Decimal(str(du.factor or '1')).quantize(Decimal('0.0001'))
+                            base_norm = resolved_base_unit.lower()
+                            du_matches_base = bool(base_norm) and (
+                                (du.abbreviation or '').strip().lower() == base_norm
+                                or (du.name or '').strip().lower() == base_norm
+                            )
+                            du_parent_matches_base = bool(du.parent_unit_id and base_norm) and (
+                                (du.parent_unit.abbreviation or '').strip().lower() == base_norm
+                                or (du.parent_unit.name or '').strip().lower() == base_norm
+                            )
+                            du_is_global_sub = du.parent_unit_id is None and du_factor != Decimal('1.0000')
+                            if du_matches_base:
+                                resolved_unit_name = (du.abbreviation or du.name or '').strip()
+                                resolved_unit_factor = Decimal('1.0000')
+                            elif du_parent_matches_base or du_is_global_sub:
+                                resolved_unit_name = (du.abbreviation or du.name or '').strip()
+                                resolved_unit_factor = du_factor
+                            else:
+                                raise serializers.ValidationError(
+                                    f"Selected unit '{du.name}' is not valid for '{prod.name}'."
+                                )
+                        else:
+                            resolved_unit_name = raw_unit_name or resolved_base_unit
+
+                    # Stock check & deduction
+                    is_unlim, stock_field = get_stock_meta(prod)
+                    stock_to_deduct = (
+                        qty if resolved_unit_factor == Decimal('1.0000')
+                        else max(1, math.ceil(Decimal(qty) * resolved_unit_factor))
+                    )
+                    if not is_unlim:
+                        available = getattr(prod, stock_field)
+                        if available is not None and available < stock_to_deduct:
+                            raise serializers.ValidationError(
+                                f"Not enough stock for '{prod.name}'. Available: {available}, Required: {stock_to_deduct}."
+                            )
+                        if available is not None:
+                            setattr(prod, stock_field, max(0, available - stock_to_deduct))
+
+                    # Price calculation (reuse locked price for unchanged product+unit line, else compute from DB)
+                    lock_key = (pid_str, resolved_unit_name.lower(), str(resolved_unit_factor.quantize(Decimal('0.0001'))))
+                    if lock_key in locked_prices:
+                        unit_price = locked_prices[lock_key]
+                    else:
+                        base_price = Decimal(str(get_tier_base_price(prod)))
+                        unit_price = (base_price * resolved_unit_factor).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+                    new_subtotal += unit_price * qty
+
+                    color_obj = Color.objects.filter(id=raw['color']).first() if raw.get('color') and str(raw['color']).isdigit() else None
+                    size_obj = Size.objects.filter(id=raw['size']).first() if raw.get('size') and str(raw['size']).isdigit() else None
+
+                    prepared_items.append({
+                        'product': prod,
+                        'leftover_pack': None,
+                        'quantity': qty,
+                        'unit_price': unit_price,
+                        'unit_name': resolved_unit_name,
+                        'unit_factor': resolved_unit_factor,
+                        'base_unit_name': resolved_base_unit,
+                        'color': color_obj,
+                        'size': size_obj,
+                    })
+
+                # Persist updated product stocks
+                for prod in product_cache.values():
+                    _, stock_field = get_stock_meta(prod)
+                    prod.save(update_fields=[stock_field])
+
+                # Replace order items atomically
+                order.items.all().delete()
+                for pi in prepared_items:
+                    OrderItem.objects.create(order=order, **pi)
+
+                effective_promo = min(new_subtotal, old_promo)
+                order.cart_subtotal = new_subtotal.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                order.promo_discount = effective_promo.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                order.total_amount = max(Decimal('0.00'), new_subtotal - effective_promo + delivery_fee).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                order.save(update_fields=['cart_subtotal', 'promo_discount', 'total_amount'])
+
+                OrderUpdate.objects.create(
+                    order=order,
+                    status=order.status,
+                    notes="Order items updated by customer before processing.",
+                )
+
+                # Non-blocking admin alert
+                try:
+                    from accounts.notifications import send_admin_notification
+                    send_admin_notification(
+                        notification_type='admin_alert',
+                        title='Order Updated by Customer',
+                        message=f'Order #{order.order_number} was modified before processing. New Total: €{order.total_amount}',
+                        metadata={'orderNumber': str(order.order_number), 'icon': 'edit'},
+                    )
+                except Exception as e:
+                    logger.error(f"Failed to send order-edited admin notification: {e}")
+
+        except serializers.ValidationError as e:
+            detail = e.detail[0] if isinstance(e.detail, list) else e.detail
+            return Response({'detail': str(detail)}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Re-fetch with relations for clean serialized response
+        order = Order.objects.select_related('user', 'wholesale_user', 'payment', 'fulfillment_store').prefetch_related(
+            'items__product', 'items__leftover_pack', 'items__color', 'items__size', 'updates'
+        ).get(pk=order.pk)
+        return Response(OrderReadSerializer(order, context={'request': request}).data, status=status.HTTP_200_OK)
+
     @action(detail=False, methods=['post'], url_path='hide-orders')
     def hide_orders(self, request):
         """

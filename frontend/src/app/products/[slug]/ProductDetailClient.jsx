@@ -350,6 +350,7 @@ function parseNutritionInfo(raw) {
 export default function ProductDetailClient({ product: initialProduct, related }) {
   const { data: session } = useSafeSession()
   const { getAccess } = useAuth()
+  const isWholesaleAccount = Boolean(session?.user?.accessToken || session?.user?.isApproved)
 
   const [product, setProduct] = useState(initialProduct)
   const refetchAttemptedRef = useRef(false)
@@ -453,6 +454,10 @@ export default function ProductDetailClient({ product: initialProduct, related }
       : null
 
   function handleAddToCart() {
+    if (isWholesaleAccount) {
+      window.location.href = '/wholesale/profile?tab=order_line'
+      return
+    }
     if (!effectiveInStock) return
     if (maxStock < Infinity) {
       const existingItem = items.find(
@@ -1008,7 +1013,16 @@ export default function ProductDetailClient({ product: initialProduct, related }
 
             {/* Add to Cart + Heart Wishlist Buttons */}
             <div className="mt-5 flex items-center gap-3">
-              {effectiveInStock ? (
+              {isWholesaleAccount ? (
+                <Link
+                  href="/wholesale/profile?tab=order_line"
+                  className="flex-1 h-[48px] sm:h-[50px] rounded-full text-white font-semibold text-[14.5px] flex items-center justify-center gap-2 transition-[filter,transform] duration-150 hover:brightness-110 active:scale-[0.985] no-underline"
+                  style={{ background: 'linear-gradient(135deg, #0B462B 0%, #155B3A 100%)' }}
+                >
+                  <span>Order from Wholesale Dashboard</span>
+                  <ChevronRight className="w-4 h-4" />
+                </Link>
+              ) : effectiveInStock ? (
                 <button
                   type="button"
                   onClick={handleAddToCart}
@@ -1040,12 +1054,12 @@ export default function ProductDetailClient({ product: initialProduct, related }
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={handleWishlistToggle}
-                aria-label={savedInWishlist ? 'Remove from wishlist' : 'Add to wishlist'}
-                className="w-[48px] h-[48px] sm:w-[50px] sm:h-[50px] rounded-full bg-white border border-[#CFD8CA] hover:border-[#0B462B] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              >
+                <button
+                  type="button"
+                  onClick={handleWishlistToggle}
+                  aria-label={savedInWishlist ? 'Remove from wishlist' : 'Add to wishlist'}
+                  className="w-[48px] h-[48px] sm:w-[50px] sm:h-[50px] rounded-full bg-white border border-[#CFD8CA] hover:border-[#0B462B] flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                >
                 <Heart
                   className="w-5 h-5"
                   color={savedInWishlist ? '#B91C1C' : '#1E3A2A'}
@@ -1613,15 +1627,20 @@ export default function ProductDetailClient({ product: initialProduct, related }
           <button
             type="button"
             onClick={handleAddToCart}
-            disabled={!effectiveInStock}
+            disabled={!isWholesaleAccount && !effectiveInStock}
             className="flex-1 h-[48px] flex items-center justify-center gap-2 rounded-full font-semibold text-white text-[14.5px] cursor-pointer disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed"
             style={
-              effectiveInStock
+              isWholesaleAccount || effectiveInStock
                 ? { background: added ? '#195E38' : 'linear-gradient(135deg, #0B462B 0%, #155B3A 100%)' }
                 : {}
             }
           >
-            {effectiveInStock ? (
+            {isWholesaleAccount ? (
+              <>
+                <span>Go to Order Line</span>
+                <ChevronRight className="w-4 h-4" />
+              </>
+            ) : effectiveInStock ? (
               added ? (
                 <>
                   <Check className="w-4 h-4" />

@@ -437,7 +437,7 @@ function WholesaleInvoice({ order, items, total, storeName, allProducts = [] }) 
                           .map((p) => {
                             const ordered = orderedItemsMap[p.id] || orderedItemsMap[String(p.id)];
                             const classCode = formatClass(p.variant || (ordered && ordered.size_name) || p.quality);
-                            const unitCode = cleanUnit(p.wholesale_unit || p.unit || (ordered && ordered.size_name) || "KG");
+                            const unitCode = cleanUnit((ordered && (ordered.unit_name || ordered.size_name)) || p.wholesale_unit || p.unit || "KG");
                             const rawPrice = ordered ? (ordered.unit_price || p.wholesale_price || p.price) : (p.wholesale_price || p.price);
                             const priceStr = formatPrice(rawPrice);
 
@@ -764,7 +764,7 @@ export default function InvoicePage() {
         exportData = sortedProducts.map((p, index) => {
             const ordered = orderedItemsMap[p.id] || orderedItemsMap[String(p.id)];
             const classVal = formatClass(p.variant || (ordered && ordered.size_name) || p.quality);
-            const unitVal = cleanUnit(p.wholesale_unit || p.unit || (ordered && ordered.size_name) || "KG");
+            const unitVal = cleanUnit((ordered && (ordered.unit_name || ordered.size_name)) || p.wholesale_unit || p.unit || "KG");
 
             return {
                 "#": index + 1,

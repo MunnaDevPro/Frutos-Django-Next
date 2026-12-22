@@ -306,6 +306,14 @@ export default function OrdersPage() {
             </button>
           )}
           {!isCreating && (
+            <Link
+              href="/dashboard/orders/daily-invoice"
+              className="cursor-pointer flex items-center gap-2 px-4 py-2 text-sm font-bold bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 hover:border-slate-300 transition-all shadow-sm no-underline"
+            >
+              <FileText className="w-4 h-4 text-[#00694C]" /> Daily Invoice
+            </Link>
+          )}
+          {!isCreating && (
             <button
               onClick={() => setShowReport(true)}
               className="cursor-pointer flex items-center gap-2 px-4 py-2 text-sm font-bold bg-emerald-50 border border-emerald-100 text-emerald-700 rounded-lg hover:bg-emerald-100 hover:border-emerald-200 hover:shadow-md transition-all shadow-sm group"

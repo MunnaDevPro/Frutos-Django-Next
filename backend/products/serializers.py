@@ -114,9 +114,28 @@ class SizeSerializer(serializers.ModelSerializer):
         fields = ['id', 'name']
 
 class DisplayUnitSerializer(serializers.ModelSerializer):
+    parent_unit_name = serializers.CharField(source='parent_unit.name', read_only=True, default=None)
+    parent_unit_abbreviation = serializers.CharField(source='parent_unit.abbreviation', read_only=True, default=None)
+
     class Meta:
         model = DisplayUnit
-        fields = ['id', 'name', 'abbreviation', 'created_at']
+        fields = [
+            'id', 'name', 'abbreviation',
+            'parent_unit', 'parent_unit_name', 'parent_unit_abbreviation',
+            'factor', 'created_at',
+        ]
+
+    def validate_factor(self, value):
+        from decimal import Decimal
+        if value is None or value <= Decimal('0'):
+            raise serializers.ValidationError("Multiplier factor must be greater than 0.")
+        return value
+
+    def validate(self, attrs):
+        parent = attrs.get('parent_unit')
+        if self.instance and parent and parent.pk == self.instance.pk:
+            raise serializers.ValidationError({"parent_unit": "A unit cannot be its own base unit."})
+        return super().validate(attrs)
 
 def _generate_unique_slug(model_cls, name, instance=None, max_length=255):
     from django.utils.text import slugify

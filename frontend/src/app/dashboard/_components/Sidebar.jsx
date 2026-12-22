@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   BarChart3,
   Package,
+  Boxes,
   ShoppingCart,
   Users,
   Store,
@@ -49,6 +50,7 @@ const navGroups = [
     label: "Catalog",
     items: [
       { name: "Products", href: "/dashboard/products", icon: Package },
+      { name: "Stock Management", href: "/dashboard/stock-management", icon: Boxes },
       { name: "Leftover Packs", href: "/dashboard/leftover-packs", icon: Package },
       { name: "Categories", href: "/dashboard/categories", icon: Layers },
       { name: "Display Units", href: "/dashboard/settings/display-units", icon: Settings },
@@ -131,6 +133,12 @@ export default function Sidebar({ collapsed, onToggle }) {
     if (href === "/dashboard") return pathname === "/dashboard";
     if (href === "/dashboard/staff") {
       return pathname === "/dashboard/staff" || (pathname.startsWith("/dashboard/staff/") && !pathname.startsWith("/dashboard/staff/request-days"));
+    }
+    if (href === "/dashboard/products") {
+      return pathname === "/dashboard/products" || (pathname.startsWith("/dashboard/products/") && !pathname.startsWith("/dashboard/products/stock-report"));
+    }
+    if (href === "/dashboard/stock-management") {
+      return pathname === "/dashboard/stock-management" || pathname.startsWith("/dashboard/stock-management/") || pathname.startsWith("/dashboard/products/stock-report");
     }
     return pathname === href || pathname.startsWith(href + "/");
   };
