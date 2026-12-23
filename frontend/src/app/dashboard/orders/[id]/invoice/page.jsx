@@ -1,29 +1,36 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Printer, Download, ArrowLeft, Loader2, FileText, Receipt, ChevronDown, Table, Code, FileSpreadsheet } from "lucide-react";
+import { Printer, Download, ArrowLeft, Loader2, FileText, Receipt, ChevronDown, Table, Code, FileSpreadsheet, Pencil } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import useSWR, { useSWRConfig } from "swr";
 import { ordersService, siteSettingsService, productsService } from "@/app/dashboard/_lib/services";
 import api from "@/app/dashboard/_lib/api";
+import { useDashboardAuth } from "@/app/dashboard/_context/DashboardAuthContext";
+import { useToastContext } from "@/app/dashboard/_components/Toaster";
 import {
   POSInvoice,
   A4Invoice,
   WholesaleInvoice,
   DEFAULT_INVOICE_LOGO,
 } from "../../_components/InvoiceLayouts";
+import InvoiceEditor from "../../_components/InvoiceEditor";
 
 /* ─── Main Invoice Page ─── */
 
 /* ─── Main Invoice Page ─── */
 export default function InvoicePage() {
   const { id } = useParams();
+  const { user } = useDashboardAuth();
+  const toast = useToastContext();
   const { mutate: globalMutate } = useSWRConfig();
+  const isAdmin = Boolean(user?.userType === "ADMIN" || user?.isSuperuser);
   // Read ?type=pos from URL after mount (avoids useSearchParams/Suspense requirement)
   const [invoiceType, setInvoiceType] = useState("a4");
   const [downloading, setDownloading] = useState(false);
   const [printing, setPrinting] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const autoPrintedRef = useRef(false);
 
@@ -438,9 +445,19 @@ export default function InvoicePage() {
               </button>
             </div>
           )}
+          {/* Admin-only Edit Invoice button */}
+          {isAdmin && !editing && (
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-semibold border border-slate-300 rounded-lg bg-white text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer shadow-xs"
+            >
+              <Pencil className="w-4 h-4 text-[#00694C]" /> Edit Invoice
+            </button>
+          )}
           <button
             onClick={handlePrint}
-            disabled={printing}
+            disabled={printing || editing}
             className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg bg-[#00694C] hover:bg-[#085041] text-white transition-colors cursor-pointer disabled:opacity-60 shadow-xs"
             title={String(order.status || "").toUpperCase() === "PENDING" ? "Print & switch status to Processing" : "Print invoice"}
           >
@@ -512,7 +529,23 @@ export default function InvoicePage() {
 
       {/* Invoice Content */}
       <div id="invoice-print-area" className="w-full">
-        {isInternalWholesaleOrder ? (
+        {editing && isAdmin ? (
+          <InvoiceEditor
+            order={order}
+            storeName={storeName}
+            logoUrl={logoUrl}
+            contactEmail={contactEmail}
+            contactPhone={contactPhone}
+            contactAddress={contactAddress}
+            onCancel={() => setEditing(false)}
+            onSaved={(updated) => {
+              mutateOrder(updated, false);
+              globalMutate(["admin-orders-list"]);
+              setEditing(false);
+              toast.success(`Invoice #${updated.order_number} updated & audited`);
+            }}
+          />
+        ) : isInternalWholesaleOrder ? (
           <WholesaleInvoice order={order} items={items} subtotal={subtotal} total={total} shipping={shipping} storeName={storeName} logoUrl={logoUrl} contactEmail={contactEmail} contactPhone={contactPhone} contactAddress={contactAddress} allProducts={allProducts} />
         ) : invoiceType === "pos" ? (
           <POSInvoice order={order} items={items} subtotal={subtotal} total={total} shipping={shipping} storeName={storeName} logoUrl={logoUrl} contactEmail={contactEmail} contactPhone={contactPhone} contactAddress={contactAddress} />
