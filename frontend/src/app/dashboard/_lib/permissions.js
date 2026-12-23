@@ -43,6 +43,7 @@ const ROUTE_PERMISSIONS = {
   "/dashboard/website": ADMIN_ROLES,
   "/dashboard/sections": ADMIN_ROLES,
   "/dashboard/import-export": ADMIN_ROLES,
+  "/dashboard/audit": [ROLES.ADMIN],
   "/dashboard/settings": ADMIN_ROLES,
 };
 

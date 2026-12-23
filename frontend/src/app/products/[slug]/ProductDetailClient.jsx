@@ -53,8 +53,79 @@ function RichContent({ html, className = '', style = {} }) {
   )
 }
 
-function useUnitSelector(product) {
-  const unitOptions = product.unitOptions ?? []
+function normalizeUnitToken(val) {
+  const s = String(val || '').trim().toLowerCase()
+  return s.startsWith('per ') ? s.slice(4).trim() : s
+}
+
+function fmtUnitFactor(val) {
+  const n = Number(val ?? 1)
+  if (!Number.isFinite(n)) return '1'
+  return parseFloat(n.toFixed(4)).toString()
+}
+
+function buildDisplayUnitOptions(product, displayUnits = []) {
+  const baseStr = String(product?.unit || '').trim()
+  const baseNorm = normalizeUnitToken(baseStr)
+  if (!Array.isArray(displayUnits) || displayUnits.length === 0) return []
+
+  const matchedBase = baseNorm
+    ? displayUnits.find(
+        (u) =>
+          normalizeUnitToken(u.abbreviation) === baseNorm ||
+          normalizeUnitToken(u.name) === baseNorm
+      )
+    : null
+
+  const basePrice = Number(product?.price || 0)
+  const subUnits = []
+  const seenIds = new Set(matchedBase ? [matchedBase.id] : [])
+
+  for (const u of displayUnits) {
+    if (seenIds.has(u.id)) continue
+    const f = Number(u.factor ?? 1)
+    if (!Number.isFinite(f) || f <= 0) continue
+    const isLinked = Boolean(matchedBase && u.parent_unit && Number(u.parent_unit) === Number(matchedBase.id))
+    const isGlobalSub = !u.parent_unit && f !== 1
+    if (isLinked || isGlobalSub) {
+      seenIds.add(u.id)
+      const shortLabel = (u.abbreviation || u.name || '').trim()
+      subUnits.push({
+        id: `du-${u.id}`,
+        display_unit_id: u.id,
+        label: shortLabel,
+        full_label: u.name || shortLabel,
+        factor: f,
+        is_default: false,
+        is_base: false,
+        base_unit_name: matchedBase ? (matchedBase.abbreviation || matchedBase.name) : baseStr,
+        price: Math.round((basePrice * f + Number.EPSILON) * 100) / 100,
+        wholesale_price: null,
+      })
+    }
+  }
+
+  if (subUnits.length === 0) return []
+  subUnits.sort((a, b) => b.factor - a.factor)
+
+  const baseOption = {
+    id: matchedBase ? `du-${matchedBase.id}` : 'base',
+    display_unit_id: matchedBase?.id ?? null,
+    label: matchedBase ? (matchedBase.abbreviation || matchedBase.name) : (baseStr || 'unit'),
+    full_label: matchedBase?.name || baseStr || 'unit',
+    factor: 1,
+    is_default: true,
+    is_base: true,
+    base_unit_name: matchedBase ? (matchedBase.abbreviation || matchedBase.name) : baseStr,
+    price: basePrice,
+    wholesale_price: null,
+  }
+  return [baseOption, ...subUnits]
+}
+
+function useUnitSelector(product, displayUnits = []) {
+  const nativeUnits = product.unitOptions ?? []
+  const unitOptions = nativeUnits.length > 0 ? nativeUnits : buildDisplayUnitOptions(product, displayUnits)
   const hasUnits = unitOptions.length > 0
 
   const defaultUnit = unitOptions.find((u) => u.is_default) ?? unitOptions[0] ?? null
@@ -108,7 +179,7 @@ function UnitSelector({ unitOptions, hasUnits, selectedUnitId, onChange, fallbac
       >
         {unitOptions.map((u) => (
           <option key={u.id} value={u.id.toString()}>
-            {u.label} — €{Number(u.price).toFixed(2)}
+            {u.is_base === false ? `${u.label} (${fmtUnitFactor(u.factor)}×)` : u.label} — €{Number(u.price).toFixed(2)}
           </option>
         ))}
       </select>
@@ -353,8 +424,24 @@ export default function ProductDetailClient({ product: initialProduct, related }
   const isWholesaleAccount = Boolean(session?.user?.accessToken || session?.user?.isApproved)
 
   const [product, setProduct] = useState(initialProduct)
+  const [displayUnits, setDisplayUnits] = useState([])
   const refetchAttemptedRef = useRef(false)
   const localToken = session?.user?.accessToken || getAccess() || null
+
+  useEffect(() => {
+    let mounted = true
+    const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api').replace(/\/$/, '')
+    fetch(`${apiBase}/products/display-units/`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data) => {
+        if (!mounted) return
+        setDisplayUnits(Array.isArray(data) ? data : (data?.results || []))
+      })
+      .catch(() => {})
+    return () => {
+      mounted = false
+    }
+  }, [])
 
   useEffect(() => {
     if (localToken && !product.wholesalePrice && !refetchAttemptedRef.current) {
@@ -377,7 +464,7 @@ export default function ProductDetailClient({ product: initialProduct, related }
     handleUnitChange,
     retailPrice,
     wholesaleUnitPrice,
-  } = useUnitSelector(product)
+  } = useUnitSelector(product, displayUnits)
 
   const displayPrice = wholesaleUnitPrice ?? retailPrice
   const isWholesalePrice = !!wholesaleUnitPrice
@@ -459,19 +546,41 @@ export default function ProductDetailClient({ product: initialProduct, related }
       return
     }
     if (!effectiveInStock) return
+    const unitFactor = Number(selectedUnit?.factor ?? 1)
+    const unitKey = selectedUnit?.display_unit_id ? `du-${selectedUnit.display_unit_id}` : (selectedUnit?.id ? String(selectedUnit.id) : '')
+    const stockNeeded = unitFactor === 1 ? qty : Math.max(1, Math.ceil(qty * unitFactor))
+
     if (maxStock < Infinity) {
       const existingItem = items.find(
-        (i) => i.id === product.id && (i.item_type || 'product') === (product.item_type || 'product')
+        (i) =>
+          i.id === product.id &&
+          (i.item_type || 'product') === (product.item_type || 'product') &&
+          (i.selected_unit_key || '') === unitKey
       )
-      const currentCartQty = existingItem ? existingItem.qty : 0
-      if (currentCartQty + qty > maxStock) {
+      const currentCartUnits = existingItem
+        ? Math.max(1, Math.ceil(existingItem.qty * Number(existingItem.selected_unit_factor ?? 1)))
+        : 0
+      if (currentCartUnits + stockNeeded > maxStock) {
         setShowStockError(true)
         setTimeout(() => setShowStockError(false), 3500)
         return
       }
     }
 
-    addItem({ ...product, unit: selectedUnit?.label || product.unit }, displayPrice, qty)
+    addItem(
+      {
+        ...product,
+        unit: selectedUnit?.label || product.unit,
+        selected_unit_key: unitKey,
+        display_unit_id: selectedUnit?.display_unit_id ?? null,
+        selected_unit_name: selectedUnit?.label || '',
+        selected_unit_factor: unitFactor,
+        base_unit_name: selectedUnit?.base_unit_name || product.unit || '',
+        effectivePrice: displayPrice,
+      },
+      displayPrice,
+      qty
+    )
     setAdded(true)
     setTimeout(() => setAdded(false), 2000)
   }

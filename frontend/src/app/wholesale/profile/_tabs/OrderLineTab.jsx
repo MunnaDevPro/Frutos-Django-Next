@@ -252,16 +252,21 @@ export default function OrderLineTab({ accessToken, isInternalWholesale = false 
   }
 
   // ── DisplayUnit matching & sub-unit resolution ────────────────────────────
+  const normalizeUnitToken = (val) => {
+    const s = String(val || '').trim().toLowerCase()
+    return s.startsWith('per ') ? s.slice(4).trim() : s
+  }
+
   const getUnitOptions = useMemo(() => {
     return (product) => {
       const baseUnitStr = getBaseUnit(product)
-      const baseNorm = baseUnitStr.toLowerCase()
+      const baseNorm = normalizeUnitToken(baseUnitStr)
 
       const matchedBase = baseNorm
         ? displayUnits.find(
             (u) =>
-              (u.abbreviation || '').trim().toLowerCase() === baseNorm ||
-              (u.name || '').trim().toLowerCase() === baseNorm
+              normalizeUnitToken(u.abbreviation) === baseNorm ||
+              normalizeUnitToken(u.name) === baseNorm
           )
         : null
 

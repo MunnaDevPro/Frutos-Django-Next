@@ -35,6 +35,7 @@ import {
   Megaphone,
   CalendarDays,
   Database,
+  ShieldCheck,
 } from "lucide-react";
 import Image from "next/image";
 
@@ -95,6 +96,7 @@ const navGroups = [
   {
     label: "System",
     items: [
+      { name: "Audit", href: "/dashboard/audit", icon: ShieldCheck },
       { name: "Import / Export", href: "/dashboard/import-export", icon: ArrowLeftRight },
       { name: "Notifications", href: "/dashboard/notifications", icon: Bell },
       { name: "Announcements", href: "/dashboard/announcements", icon: Megaphone },

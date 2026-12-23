@@ -183,16 +183,26 @@ export default function DisplayUnitsPage() {
     {
       key: "factor",
       label: "Multiplier",
-      render: (v) => {
+      render: (v, row) => {
         const f = Number(v ?? 1);
+        const isChildWithOne = Boolean(row.parent_unit) && f === 1;
         return (
-          <span className={`px-2 py-0.5 rounded text-xs font-semibold tabular-nums border ${
-            f !== 1
-              ? "bg-emerald-50 text-[#00694C] border-emerald-200"
-              : "bg-slate-50 text-slate-600 border-slate-200"
-          }`}>
-            {fmtFactor(f)}×
-          </span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className={`px-2 py-0.5 rounded text-xs font-semibold tabular-nums border ${
+              isChildWithOne
+                ? "bg-amber-50 text-amber-800 border-amber-300"
+                : f !== 1
+                  ? "bg-emerald-50 text-[#00694C] border-emerald-200"
+                  : "bg-slate-50 text-slate-600 border-slate-200"
+            }`}>
+              {fmtFactor(f)}×
+            </span>
+            {isChildWithOne && (
+              <span className="text-[10.5px] font-medium text-amber-700" title="Edit this unit and set multiplier (e.g. 0.5 for half, 0.25 for quarter, 0.1 for 100g)">
+                Set ratio (e.g. 0.5)
+              </span>
+            )}
+          </div>
         );
       },
     },

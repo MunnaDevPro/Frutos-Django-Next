@@ -408,6 +408,7 @@ class ProductSerializer(serializers.ModelSerializer):
     updated_by_name = serializers.CharField(source='updated_by.name', read_only=True)
     created_by_role = serializers.CharField(source='created_by.user_type', read_only=True)
     updated_by_role = serializers.CharField(source='updated_by.user_type', read_only=True)
+    deleted_by_name = serializers.CharField(source='deleted_by.name', read_only=True, default=None)
     variants = serializers.SerializerMethodField()
     promo_card_image_url = serializers.SerializerMethodField()
     farm_story_image_url = serializers.SerializerMethodField()
@@ -433,7 +434,8 @@ class ProductSerializer(serializers.ModelSerializer):
             'colors', 'sizes', 'reviews', 'rating', 'review_count', 'order_count', 'user_can_review',
             'store_stocks',
             'created_at', 'updated_at', 'created_by_name', 'updated_by_name',
-            'created_by_role', 'updated_by_role'
+            'created_by_role', 'updated_by_role',
+            'is_deleted', 'deleted_at', 'deleted_by_name',
         ]
 
     def _build_image_url(self, image_field):
