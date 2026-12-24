@@ -3,11 +3,10 @@
 import { useState, useEffect, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import useSWR from "swr";
+import Link from "next/link";
 import { X, Printer, FileText, Receipt, Loader2, Pencil } from "lucide-react";
 import { siteSettingsService, productsService } from "@/app/dashboard/_lib/services";
 import api from "@/app/dashboard/_lib/api";
-import { useDashboardAuth } from "@/app/dashboard/_context/DashboardAuthContext";
-import { useToastContext } from "@/app/dashboard/_components/Toaster";
 import {
   A4Invoice,
   POSInvoice,
@@ -15,18 +14,13 @@ import {
   isInternalWholesaleOrderFn,
   computeInvoiceTotals,
 } from "./InvoiceLayouts";
-import InvoiceEditor from "./InvoiceEditor";
 
 const emptySubscribe = () => () => {};
 
 export default function OrderPrintModal({ order, onClose, onStatusChanged }) {
   const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
-  const { user } = useDashboardAuth();
-  const toast = useToastContext();
-  const isAdmin = Boolean(user?.userType === "ADMIN" || user?.isSuperuser);
   const [invoiceType, setInvoiceType] = useState("a4");
   const [printing, setPrinting] = useState(false);
-  const [editing, setEditing] = useState(false);
   const [localOrder, setLocalOrder] = useState(order);
 
   useEffect(() => {
@@ -187,20 +181,18 @@ export default function OrderPrintModal({ order, onClose, onStatusChanged }) {
               </div>
             )}
 
-            {isAdmin && !editing && (
-              <button
-                type="button"
-                onClick={() => setEditing(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer"
-              >
-                <Pencil className="w-3.5 h-3.5 text-[#00694C]" /> Edit Invoice
-              </button>
-            )}
+            <Link
+              href={`/dashboard/orders/${encodeURIComponent(activeOrder.order_number)}/invoice?edit=1`}
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 transition-colors no-underline"
+            >
+              <Pencil className="w-3.5 h-3.5 text-[#00694C]" /> Edit
+            </Link>
 
             <button
               type="button"
               onClick={handlePrintClick}
-              disabled={printing || editing}
+              disabled={printing}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#00694C] hover:bg-[#085041] text-white shadow-xs transition-colors cursor-pointer disabled:opacity-60"
             >
               {printing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
@@ -220,23 +212,7 @@ export default function OrderPrintModal({ order, onClose, onStatusChanged }) {
 
         {/* Scrollable Invoice Content */}
         <div id="modal-invoice-print-area" className="flex-1 overflow-y-auto p-4 sm:p-6 print:p-0 print:overflow-visible">
-          {editing && isAdmin ? (
-            <InvoiceEditor
-              order={activeOrder}
-              storeName={storeName}
-              logoUrl={logoUrl}
-              contactEmail={contactEmail}
-              contactPhone={contactPhone}
-              contactAddress={contactAddress}
-              onCancel={() => setEditing(false)}
-              onSaved={(updated) => {
-                setLocalOrder(updated);
-                onStatusChanged?.(updated, false);
-                setEditing(false);
-                toast.success(`Invoice #${updated.order_number} updated & audited`);
-              }}
-            />
-          ) : isInternalWholesale ? (
+          {isInternalWholesale ? (
             <WholesaleInvoice
               order={activeOrder}
               items={items}

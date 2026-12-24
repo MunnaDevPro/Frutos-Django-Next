@@ -694,7 +694,7 @@ class OrderReadSerializer(serializers.ModelSerializer):
     class Meta:
         model  = Order
         fields = [
-            'id', 'order_number', 'total_amount', 'cart_subtotal', 'promo_discount',
+            'id', 'order_number', 'total_amount', 'cart_subtotal',
             'status', 'status_display', 'payment_status', 'payment_status_display',
             'customer_name', 'customer_email', 'customer_phone',
             'street_address', 'city', 'postcode',
